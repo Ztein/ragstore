@@ -7,13 +7,35 @@ Fail loud: integrity violations (e.g. duplicate collection name) propagate as er
 
 from __future__ import annotations
 
+import asyncio
+import functools
 import json
 import uuid
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, TypeVar
 
 import aiosqlite
+
+T = TypeVar("T")
+
+
+def _locked(fn: Callable[..., Awaitable[T]]) -> Callable[..., Awaitable[T]]:
+    """Serialize a store method on the store-wide lock.
+
+    All coroutines share ONE sqlite connection. Unserialized interleaving lets
+    one coroutine's commit() land inside another's open cursor/transaction
+    ('cannot commit - no transaction is active' / 'SQL statements in progress')
+    — which killed the ingestion worker. Ops are µs–ms; the lock is cheap.
+    """
+
+    @functools.wraps(fn)
+    async def wrapper(self: SqliteStore, *args: Any, **kwargs: Any) -> T:
+        async with self._lock:
+            return await fn(self, *args, **kwargs)
+
+    return wrapper
 
 JobState = str  # "queued" | "running" | "done" | "failed"
 
@@ -76,6 +98,7 @@ class SqliteStore:
     def __init__(self, path: str) -> None:
         self._path = path
         self._db: aiosqlite.Connection | None = None
+        self._lock = asyncio.Lock()
 
     async def connect(self) -> None:
         self._db = await aiosqlite.connect(self._path)
@@ -98,6 +121,7 @@ class SqliteStore:
 
     # ---- collections -----------------------------------------------------
 
+    @_locked
     async def create_collection(self, name: str, config: dict[str, Any]) -> str:
         cid = _new_id()
         try:
@@ -110,6 +134,7 @@ class SqliteStore:
             raise ValueError(f"collection name already exists: {name!r}") from exc
         return cid
 
+    @_locked
     async def get_collection(self, collection_id: str) -> Collection | None:
         cur = await self.db.execute(
             "SELECT id, name, config, created_at FROM collections WHERE id = ?",
@@ -118,6 +143,7 @@ class SqliteStore:
         row = await cur.fetchone()
         return self._row_to_collection(row) if row else None
 
+    @_locked
     async def get_collection_by_name(self, name: str) -> Collection | None:
         cur = await self.db.execute(
             "SELECT id, name, config, created_at FROM collections WHERE name = ?",
@@ -126,17 +152,20 @@ class SqliteStore:
         row = await cur.fetchone()
         return self._row_to_collection(row) if row else None
 
+    @_locked
     async def list_collections(self) -> list[Collection]:
         cur = await self.db.execute(
             "SELECT id, name, config, created_at FROM collections ORDER BY created_at"
         )
         return [self._row_to_collection(r) for r in await cur.fetchall()]
 
+    @_locked
     async def delete_collection(self, collection_id: str) -> bool:
         cur = await self.db.execute("DELETE FROM collections WHERE id = ?", (collection_id,))
         await self.db.commit()
         return cur.rowcount > 0
 
+    @_locked
     async def collection_stats(self, collection_id: str) -> dict[str, Any]:
         cur = await self.db.execute(
             "SELECT COUNT(*) AS doc_count, MAX(modified_at) AS last_ingested_at "
@@ -157,7 +186,11 @@ class SqliteStore:
 
     # ---- documents -------------------------------------------------------
 
+    @_locked
     async def get_document(self, collection_id: str, external_id: str) -> dict[str, Any] | None:
+        return await self._get_document(collection_id, external_id)
+
+    async def _get_document(self, collection_id: str, external_id: str) -> dict[str, Any] | None:
         cur = await self.db.execute(
             "SELECT collection_id, external_id, version_token, content, metadata, "
             "created_at, modified_at FROM documents WHERE collection_id = ? AND external_id = ?",
@@ -166,6 +199,7 @@ class SqliteStore:
         row = await cur.fetchone()
         return self._row_to_document(row) if row else None
 
+    @_locked
     async def put_document(
         self,
         collection_id: str,
@@ -175,7 +209,7 @@ class SqliteStore:
         version_token: str | None,
     ) -> None:
         now = _now()
-        existing = await self.get_document(collection_id, external_id)
+        existing = await self._get_document(collection_id, external_id)
         created_at = existing["created_at"] if existing else now
         await self.db.execute(
             "INSERT INTO documents (collection_id, external_id, version_token, content, "
@@ -196,6 +230,7 @@ class SqliteStore:
         )
         await self.db.commit()
 
+    @_locked
     async def delete_document(self, collection_id: str, external_id: str) -> bool:
         cur = await self.db.execute(
             "DELETE FROM documents WHERE collection_id = ? AND external_id = ?",
@@ -204,6 +239,7 @@ class SqliteStore:
         await self.db.commit()
         return cur.rowcount > 0
 
+    @_locked
     async def list_documents(
         self,
         collection_id: str,
@@ -220,6 +256,7 @@ class SqliteStore:
         docs = [self._row_to_document(r) for r in await cur.fetchall()]
         return [d for d in docs if _matches(d["metadata"], filter)]
 
+    @_locked
     async def find_documents_by_filter(
         self, collection_id: str, filter: dict[str, Any]
     ) -> list[str]:
@@ -247,6 +284,7 @@ class SqliteStore:
 
     # ---- jobs ------------------------------------------------------------
 
+    @_locked
     async def enqueue_job(
         self,
         type: str,
@@ -263,32 +301,41 @@ class SqliteStore:
         await self.db.commit()
         return job_id
 
+    @_locked
     async def get_job(self, job_id: str) -> dict[str, Any] | None:
+        return await self._get_job(job_id)
+
+    async def _get_job(self, job_id: str) -> dict[str, Any] | None:
         cur = await self.db.execute("SELECT * FROM jobs WHERE id = ?", (job_id,))
         row = await cur.fetchone()
         return self._row_to_job(row) if row else None
 
+    @_locked
     async def claim_next_job(self) -> dict[str, Any] | None:
-        """Atomically move the oldest queued job to running and return it."""
-        await self.db.execute("BEGIN IMMEDIATE")
-        try:
-            cur = await self.db.execute(
-                "SELECT id FROM jobs WHERE state = 'queued' ORDER BY created_at LIMIT 1"
-            )
-            row = await cur.fetchone()
-            if row is None:
-                await self.db.execute("COMMIT")
-                return None
-            await self.db.execute(
-                "UPDATE jobs SET state = 'running', started_at = ? WHERE id = ?",
-                (_now(), row["id"]),
-            )
-            await self.db.execute("COMMIT")
-        except BaseException:
-            await self.db.execute("ROLLBACK")
-            raise
-        return await self.get_job(row["id"])
+        """Atomically move the oldest queued job to running and return it.
 
+        One UPDATE…RETURNING — atomic without an explicit transaction. The old
+        BEGIN IMMEDIATE/COMMIT pair raced against other coroutines' commit()
+        on the shared connection ('cannot commit - no transaction is active')
+        and took the worker down with it.
+        """
+        cur = await self.db.execute(
+            """
+            UPDATE jobs SET state = 'running', started_at = ?
+            WHERE id = (
+                SELECT id FROM jobs WHERE state = 'queued' ORDER BY created_at LIMIT 1
+            )
+            RETURNING id
+            """,
+            (_now(),),
+        )
+        row = await cur.fetchone()
+        await self.db.commit()
+        if row is None:
+            return None
+        return await self._get_job(row["id"])
+
+    @_locked
     async def finish_job(
         self,
         job_id: str,

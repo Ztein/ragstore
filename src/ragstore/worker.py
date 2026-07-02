@@ -34,7 +34,13 @@ class IngestionWorker:
 
     async def _run(self) -> None:
         while not self._stop.is_set():
-            processed = await self.run_once()
+            try:
+                processed = await self.run_once()
+            except Exception:  # noqa: BLE001 — the loop must outlive any one iteration
+                # A failure *outside* the per-job handling (e.g. claiming) must
+                # not kill the worker — that strands every queued job forever.
+                logger.exception("worker iteration failed — worker stays alive")
+                processed = False
             if not processed:
                 try:
                     await asyncio.wait_for(self._stop.wait(), timeout=self._poll_interval)

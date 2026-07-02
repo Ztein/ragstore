@@ -186,3 +186,30 @@ async def test_asymmetric_retrieval_question_finds_statement(service, worker):
     await _ingest(service, worker, cid, "japan", "The capital of Japan is Tokyo.", version="v1")
     result = await service.query([cid], "Which city is the French capital?", k=2, mode="semantic")
     assert result["chunks"][0]["document_external_id"] == "france"
+
+
+async def test_worker_loop_survives_claim_exception(worker, monkeypatch):
+    """Regression (2026-07-02): an exception in claim_next_job (outside the
+    per-job try/except) killed the worker task permanently — every later job
+    stayed 'queued' forever. The loop must log and keep polling."""
+    import asyncio
+
+    service = worker._service
+    real_claim = service.sqlite.claim_next_job
+    calls = {"n": 0}
+
+    async def flaky_claim():
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("injected claim failure")
+        return await real_claim()
+
+    monkeypatch.setattr(service.sqlite, "claim_next_job", flaky_claim)
+
+    worker.start()
+    try:
+        await asyncio.sleep(0.6)  # first poll raises; loop must survive
+        assert not worker._task.done(), "worker task must survive a claim exception"
+        assert calls["n"] >= 2, "worker kept polling after the failure"
+    finally:
+        await worker.stop()

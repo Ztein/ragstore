@@ -104,3 +104,37 @@ async def test_claim_orders_oldest_first(store):
     second = await store.enqueue_job("upsert", cid, "b", {})
     assert (await store.claim_next_job())["id"] == first
     assert (await store.claim_next_job())["id"] == second
+
+
+async def test_claim_next_job_survives_concurrent_commits(store):
+    """Regression (2026-07-02): claim_next_job used BEGIN IMMEDIATE/COMMIT on the
+    shared connection. Another coroutine's commit() closed the transaction and
+    the worker died with 'cannot commit - no transaction is active'. The claim
+    must be atomic without an explicit transaction, and must never raise under
+    concurrent handler writes."""
+    import asyncio
+
+    cid = await store.create_collection("docs", CFG)
+    for i in range(30):
+        await store.enqueue_job("upsert", cid, f"doc-{i}", {})
+
+    claimed: list[str] = []
+
+    async def claimer():
+        while True:
+            job = await store.claim_next_job()
+            if job is None:
+                break
+            claimed.append(job["id"])
+            await asyncio.sleep(0)
+
+    async def committer():
+        # Interleave handler-style writes (each commits) with the claims.
+        for i in range(30):
+            await store.put_document(cid, f"other-{i}", "x", {}, None)
+            await asyncio.sleep(0)
+
+    await asyncio.gather(claimer(), committer(), committer())
+
+    assert len(claimed) == 30
+    assert len(set(claimed)) == 30, "every job claimed exactly once"
