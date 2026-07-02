@@ -37,6 +37,7 @@ def _locked(fn: Callable[..., Awaitable[T]]) -> Callable[..., Awaitable[T]]:
 
     return wrapper
 
+
 JobState = str  # "queued" | "running" | "done" | "failed"
 
 
