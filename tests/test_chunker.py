@@ -43,7 +43,7 @@ def test_url_dense_text_respects_hard_char_cap():
     text = " ".join(link for _ in range(200))
     chunks = chunk_text(text, chunk_size=200, chunk_overlap=40)
     assert chunks, "chunks produced"
-    assert all(len(c) <= 1200 for c in chunks), "hard char cap enforced"
+    assert all(len(c) <= 900 for c in chunks), "hard char cap enforced"
     # No content lost: all links accounted for across chunks (overlap allowed).
     assert sum(c.count("[Policy]") for c in chunks) >= 200
 
@@ -51,5 +51,5 @@ def test_url_dense_text_respects_hard_char_cap():
 def test_single_overlong_word_is_hard_split():
     blob = "x" * 5000
     chunks = chunk_text(blob, chunk_size=200, chunk_overlap=0)
-    assert all(len(c) <= 1200 for c in chunks)
+    assert all(len(c) <= 900 for c in chunks)
     assert "".join(chunks) == blob

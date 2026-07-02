@@ -5,14 +5,14 @@ Mirrors doclib's simple, predictable chunker. Returns chunks in order; each chun
 
 Word counts underestimate tokens for URL/link-dense text (a markdown link is one
 "word" but 30-50 tokens), which used to produce chunks beyond the embedding
-model's 512-token window. ``max_chunk_chars`` (default 1200 ≈ well under 512
-tokens even for URL-heavy text) is therefore enforced as a hard cap: oversized
+model's 512-token window. ``max_chunk_chars`` (default 900 — observed worst case is ~2.2 chars/token
+for dense German financial text, so 900 chars ≈ 410 tokens) is therefore enforced as a hard cap: oversized
 word-chunks are split at the cap, as are single overlong "words".
 """
 
 from __future__ import annotations
 
-DEFAULT_MAX_CHUNK_CHARS = 1200
+DEFAULT_MAX_CHUNK_CHARS = 900
 
 
 def _hard_split(text: str, max_chars: int) -> list[str]:
