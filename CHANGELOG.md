@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- Default `chunk_size` lowered from 500 to **200 words** (overlap 100→40) so a chunk fits
+  the common 512-token embedding window. Real-document eval surfaced that 500 words of dense
+  prose (~900 tokens) was rejected by the embedding provider (400 — over context length).
+  Raise `chunk_size` per-collection for larger-context embedding models.
+
 ## [0.2.0] - 2026-07-02
 
 ### Added

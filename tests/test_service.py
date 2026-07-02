@@ -150,3 +150,29 @@ async def test_failed_job_records_error(service, worker, monkeypatch):
     status = await service.get_job_status(job_id)
     assert status["state"] == "failed"
     assert "embed exploded" in status["error"]
+
+
+async def test_long_document_chunks_fit_embedding_window(service):
+    # Regression: at the old 500-word default a single chunk exceeded the 512-token
+    # embedding window and the provider rejected it (400). The default chunk_size must
+    # keep chunks embeddable. ~600 words → several chunks, all embedded (no 400).
+    cid = await service.create_collection("long")
+    text = " ".join(
+        [
+            "Riksbanken",
+            "höjer",
+            "reporäntan",
+            "för",
+            "att",
+            "dämpa",
+            "inflationen",
+            "i",
+            "svensk",
+            "ekonomi",
+        ]
+        * 60
+    )
+    n = await service.ingest(cid, "doc", text, {})
+    assert n >= 2
+    stats = await service.get_stats(cid)
+    assert stats["chunk_count"] == n

@@ -40,8 +40,12 @@ class RagService:
         config = dict(config or {})
         config.setdefault("embedding_model", self.settings.embedding_model)
         config.setdefault("embedding_dim", self.settings.embedding_dim)
-        config.setdefault("chunk_size", 500)
-        config.setdefault("chunk_overlap", 100)
+        # chunk_size is in WORDS. The default is conservative so a chunk fits the common
+        # 512-token embedding window (≈ 1.5–2 tokens/word). Raise it per-collection for
+        # larger-context embedding models. Too large → the provider rejects the input
+        # (fail loud), so the default must be safe for the smallest common model.
+        config.setdefault("chunk_size", 200)
+        config.setdefault("chunk_overlap", 40)
         config.setdefault("hybrid", True)
         if config["embedding_dim"] != self.settings.embedding_dim:
             raise ValueError(

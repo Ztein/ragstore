@@ -7,7 +7,7 @@ Mirrors doclib's simple, predictable chunker. Returns chunks in order; each chun
 from __future__ import annotations
 
 
-def chunk_text(text: str, chunk_size: int = 500, chunk_overlap: int = 100) -> list[str]:
+def chunk_text(text: str, chunk_size: int = 200, chunk_overlap: int = 40) -> list[str]:
     if chunk_size <= 0:
         raise ValueError("chunk_size must be positive")
     if chunk_overlap < 0 or chunk_overlap >= chunk_size:
