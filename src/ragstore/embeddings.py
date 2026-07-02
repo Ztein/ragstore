@@ -49,10 +49,20 @@ class EmbeddingClient:
     def dim(self) -> int:
         return self._dim
 
+    # Providers cap the request body ('Request payload too large' from Berget at
+    # ~1000+ chunks in one call). Slice big inputs; vectors are stitched in order.
+    BATCH_SIZE = 100
+
     async def embed(self, texts: list[str]) -> list[list[float]]:
         """Embed raw texts (no prefix). Use embed_passages/embed_query for asymmetric models."""
         if not texts:
             return []
+        vectors: list[list[float]] = []
+        for i in range(0, len(texts), self.BATCH_SIZE):
+            vectors.extend(await self._embed_batch(texts[i : i + self.BATCH_SIZE]))
+        return vectors
+
+    async def _embed_batch(self, texts: list[str]) -> list[list[float]]:
         async with httpx.AsyncClient(timeout=self._timeout) as client:
             resp = await client.post(
                 self._url,

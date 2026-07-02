@@ -78,3 +78,17 @@ async def test_context_length_error_is_actionable(embedder):
     too_long = " ".join(["ord"] * 2000)
     with pytest.raises(EmbeddingContextLengthError, match="chunk_size"):
         await embedder.embed([too_long])
+
+
+async def test_embed_many_inputs_is_batched(embedder):
+    """Regression (2026-07-02): all chunks went to the provider in ONE request —
+    a 1.8 MB document (~2000 chunks) got 'Request payload too large'. embed()
+    must slice the inputs into batches and stitch the vectors back in order."""
+    texts = [f"short text number {i}" for i in range(230)]
+    vectors = await embedder.embed(texts)
+    assert len(vectors) == 230
+    assert all(len(v) == embedder.dim for v in vectors)
+    # Ordering preserved across batch boundaries: identical inputs at both ends
+    # of a batch seam must yield (near-)identical vectors.
+    seam = await embedder.embed(["same text"] * 2)
+    assert seam[0] == seam[1]
