@@ -10,18 +10,20 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 from typing import Any
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from ragstore.auth import BearerAuthMiddleware
+from ragstore.compat_ragapi import build_compat_router
 from ragstore.config import Settings, get_settings
 from ragstore.embeddings import EmbeddingClient
 from ragstore.service import NotFoundError, RagService
 from ragstore.sqlite_store import SqliteStore
 from ragstore.weaviate_store import WeaviateStore
 
-PUBLIC_PATHS = {"/health", "/ready"}
+VERSION = "0.2.0"
+PUBLIC_PATHS = {"/health", "/ready", "/version"}
 
 
 # ---- request models ------------------------------------------------------
@@ -99,7 +101,7 @@ def create_app(service: RagService | None = None) -> FastAPI:
             if owns_service:
                 await svc.aclose()
 
-    app = FastAPI(title="ragstore", version="0.1.0", lifespan=lifespan)
+    app = FastAPI(title="ragstore", version=VERSION, lifespan=lifespan)
     if service is not None:
         # Make the injected service usable without running the ASGI lifespan
         # (tests drive the worker explicitly).
@@ -121,23 +123,32 @@ def create_app(service: RagService | None = None) -> FastAPI:
 
 
 def _register_routes(app: FastAPI) -> None:
+    app.include_router(_v1_router())
+    app.include_router(build_compat_router())
+    _register_ops(app)
+
+
+def _v1_router() -> APIRouter:
+    """The native ragstore API, versioned under /v1."""
+    router = APIRouter(prefix="/v1")
+
     # ---- collections -----------------------------------------------------
 
-    @app.post("/collections", status_code=201)
+    @router.post("/collections", status_code=201)
     async def create_collection(
         body: CreateCollectionRequest, svc: RagService = Depends(get_service)
     ):
         cid = await svc.create_collection(body.name, body.config)
         return {"id": cid}
 
-    @app.get("/collections")
+    @router.get("/collections")
     async def list_collections(svc: RagService = Depends(get_service)):
         return [
             {"id": c.id, "name": c.name, "config": c.config, "created_at": c.created_at}
             for c in await svc.list_collections()
         ]
 
-    @app.get("/collections/{collection_id}")
+    @router.get("/collections/{collection_id}")
     async def get_collection(collection_id: str, svc: RagService = Depends(get_service)):
         coll = await svc.get_collection(collection_id)
         stats = await svc.get_stats(collection_id)
@@ -150,21 +161,21 @@ def _register_routes(app: FastAPI) -> None:
             "created_at": coll.created_at,
         }
 
-    @app.delete("/collections/{collection_id}", status_code=204)
+    @router.delete("/collections/{collection_id}", status_code=204)
     async def delete_collection(collection_id: str, svc: RagService = Depends(get_service)):
         await svc.delete_collection(collection_id)
 
-    @app.get("/collections/{collection_id}/stats")
+    @router.get("/collections/{collection_id}/stats")
     async def get_stats(collection_id: str, svc: RagService = Depends(get_service)):
         return await svc.get_stats(collection_id)
 
-    @app.post("/collections/{collection_id}/reindex")
+    @router.post("/collections/{collection_id}/reindex")
     async def reindex(collection_id: str, svc: RagService = Depends(get_service)):
         return {"job_id": await svc.reindex(collection_id)}
 
     # ---- ingestion -------------------------------------------------------
 
-    @app.post("/collections/{collection_id}/documents")
+    @router.post("/collections/{collection_id}/documents")
     async def upsert(
         collection_id: str, body: UpsertRequest, svc: RagService = Depends(get_service)
     ):
@@ -173,19 +184,19 @@ def _register_routes(app: FastAPI) -> None:
         )
         return {"job_id": job_id}
 
-    @app.delete("/collections/{collection_id}/documents/{external_id}")
+    @router.delete("/collections/{collection_id}/documents/{external_id}")
     async def delete_document(
         collection_id: str, external_id: str, svc: RagService = Depends(get_service)
     ):
         return {"deleted": await svc.delete(collection_id, external_id)}
 
-    @app.post("/collections/{collection_id}/documents/delete-by-filter")
+    @router.post("/collections/{collection_id}/documents/delete-by-filter")
     async def delete_by_filter(
         collection_id: str, body: DeleteByFilterRequest, svc: RagService = Depends(get_service)
     ):
         return {"deleted": await svc.delete_by_filter(collection_id, body.filter)}
 
-    @app.get("/collections/{collection_id}/documents")
+    @router.get("/collections/{collection_id}/documents")
     async def list_documents(
         collection_id: str,
         limit: int = 100,
@@ -194,13 +205,13 @@ def _register_routes(app: FastAPI) -> None:
     ):
         return await svc.list_documents(collection_id, None, limit, offset)
 
-    @app.get("/jobs/{job_id}")
+    @router.get("/jobs/{job_id}")
     async def job_status(job_id: str, svc: RagService = Depends(get_service)):
         return await svc.get_job_status(job_id)
 
     # ---- query -----------------------------------------------------------
 
-    @app.post("/query")
+    @router.post("/query")
     async def query(body: QueryRequest, svc: RagService = Depends(get_service)):
         return await svc.query(
             collection_ids=body.collection_ids,
@@ -213,11 +224,15 @@ def _register_routes(app: FastAPI) -> None:
             generate=body.generate,
         )
 
-    # ---- ops -------------------------------------------------------------
+    return router
 
-    @app.get("/health")
-    async def health():
-        return {"status": "ok"}
+
+def _register_ops(app: FastAPI) -> None:
+    # Note: GET /health is provided by the rag_api-compat router ({"status":"UP"}).
+
+    @app.get("/version")
+    async def version():
+        return {"version": VERSION, "api": "v1"}
 
     @app.get("/ready")
     async def ready(svc: RagService = Depends(get_service)):

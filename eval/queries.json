@@ -1,0 +1,9 @@
+{
+  "_comment": "Probe queries for the figmark testfiler corpus. `expect` is the document external_id (file stem) that should appear in the top-k. Edit to match your corpus.",
+  "queries": [
+    {"text": "penningpolitik och inflation", "expect": "penningpolitisk-rapport-mars-2026"},
+    {"text": "reporänta och prognos", "expect": "penningpolitisk-rapport-mars-2026"},
+    {"text": "etikprövning av forskning", "expect": "Vagledning-om-etikprovning-EPM"},
+    {"text": "organizational routines and information", "expect": "Pentland-and-Feldman-2008-Information-and-Organization"}
+  ]
+}

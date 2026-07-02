@@ -1,0 +1,34 @@
+# Changelog
+
+All notable changes to this project are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project adheres to
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [0.2.0] - 2026-07-02
+
+### Added
+- **rag_api-compatible API** at the service root (`/health`, `/ids`, `/documents`,
+  `/query`, `/query_multiple`, `/embed`) so consumers built for
+  [danny-avila/rag_api](https://github.com/danny-avila/rag_api) can point at ragstore
+  drop-in. `entity_id` maps to a collection, `file_id` to a document `external_id`.
+- **Versioned native API under `/v1`** — the full-featured ragstore surface (collections,
+  async ingestion, hybrid query, generation, ACL) now lives under `/v1`.
+- `GET /version` endpoint.
+- `tools/figmark_ingest.py` — convert files with [figmark](https://github.com/Ztein/figmark)
+  then ingest the markdown (dev tool, not part of the service image).
+- `eval/` — a RAG eval harness that ingests the figmark corpus and reports recall@k.
+- Apache-2.0 license; project docs, examples, and community-health files.
+
+### Changed
+- Root `GET /health` now returns `{"status":"UP"}` (rag_api-shaped). Readiness stays at
+  `GET /ready` (`{"status":"ready"}`).
+- Native routes moved from `/…` to `/v1/…` (breaking for any pre-0.2 native consumer).
+
+## [0.1.0] - 2026-06-29
+
+### Added
+- Initial ragstore: standalone, source-agnostic RAG retrieval service. Weaviate
+  (multi-tenant, native hybrid BM25+vector) + embedded SQLite (registry + async job queue),
+  external OpenAI-compatible embeddings/LLM, Bearer auth, hardened Trivy-clean image.

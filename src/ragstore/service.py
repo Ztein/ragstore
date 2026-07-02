@@ -58,6 +58,22 @@ class RagService:
             raise NotFoundError(f"collection not found: {collection_id}")
         return coll
 
+    async def ensure_collection(self, name: str) -> str:
+        """Return the id of the collection named `name`, creating it if absent.
+
+        Used by the rag_api-compat layer to map an `entity_id` to a collection.
+        """
+        existing = await self.sqlite.get_collection_by_name(name)
+        if existing is not None:
+            return existing.id
+        try:
+            return await self.create_collection(name)
+        except ValueError:  # lost a creation race — re-read
+            again = await self.sqlite.get_collection_by_name(name)
+            if again is not None:
+                return again.id
+            raise
+
     async def list_collections(self) -> list[Collection]:
         return await self.sqlite.list_collections()
 
@@ -107,6 +123,30 @@ class RagService:
             "version_token": version_token,
         }
         return await self.sqlite.enqueue_job("upsert", collection_id, external_id, payload)
+
+    async def ingest(
+        self,
+        collection_id: str,
+        external_id: str,
+        content: str,
+        metadata: dict[str, Any],
+        version_token: str | None = None,
+    ) -> int:
+        """Synchronous ingest (chunk + embed + index inline), bypassing the queue.
+
+        Used by the rag_api-compat `/embed` endpoint, which is synchronous. Reuses the
+        same pipeline as the async worker (`_process_upsert`), so version-skip applies.
+        """
+        coll = await self.get_collection(collection_id)
+        return await self._process_upsert(
+            coll,
+            {
+                "external_id": external_id,
+                "content": content,
+                "metadata": metadata,
+                "version_token": version_token,
+            },
+        )
 
     async def delete(self, collection_id: str, external_id: str) -> bool:
         await self.get_collection(collection_id)
