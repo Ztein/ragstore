@@ -32,3 +32,24 @@ def test_invalid_params_fail_loud():
         chunk_text("a b c", chunk_size=0)
     with pytest.raises(ValueError):
         chunk_text("a b c", chunk_size=3, chunk_overlap=3)
+
+
+def test_url_dense_text_respects_hard_char_cap():
+    """Regression (2026-07-02): word-count chunking underestimates tokens for
+    link/URL-dense documents (a markdown link is 1 'word' but 30-50 tokens) —
+    a 200-word chunk hit 1021 tokens and the 512-token embedding window
+    rejected it. Every chunk must respect a hard character cap."""
+    link = "[Policy](https://github.com/example/handbook/blob/master/Employment/Some-Very-Long-Policy-Name.md)"
+    text = " ".join(link for _ in range(200))
+    chunks = chunk_text(text, chunk_size=200, chunk_overlap=40)
+    assert chunks, "chunks produced"
+    assert all(len(c) <= 1200 for c in chunks), "hard char cap enforced"
+    # No content lost: all links accounted for across chunks (overlap allowed).
+    assert sum(c.count("[Policy]") for c in chunks) >= 200
+
+
+def test_single_overlong_word_is_hard_split():
+    blob = "x" * 5000
+    chunks = chunk_text(blob, chunk_size=200, chunk_overlap=0)
+    assert all(len(c) <= 1200 for c in chunks)
+    assert "".join(chunks) == blob

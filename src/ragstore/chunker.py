@@ -1,17 +1,36 @@
-"""Word-based chunking with configurable size and overlap.
+"""Word-based chunking with configurable size, overlap, and a hard char cap.
 
 Mirrors doclib's simple, predictable chunker. Returns chunks in order; each chunk is
 ``chunk_size`` words with ``chunk_overlap`` words shared with the previous chunk.
+
+Word counts underestimate tokens for URL/link-dense text (a markdown link is one
+"word" but 30-50 tokens), which used to produce chunks beyond the embedding
+model's 512-token window. ``max_chunk_chars`` (default 1200 ≈ well under 512
+tokens even for URL-heavy text) is therefore enforced as a hard cap: oversized
+word-chunks are split at the cap, as are single overlong "words".
 """
 
 from __future__ import annotations
 
+DEFAULT_MAX_CHUNK_CHARS = 1200
 
-def chunk_text(text: str, chunk_size: int = 200, chunk_overlap: int = 40) -> list[str]:
+
+def _hard_split(text: str, max_chars: int) -> list[str]:
+    return [text[i : i + max_chars] for i in range(0, len(text), max_chars)]
+
+
+def chunk_text(
+    text: str,
+    chunk_size: int = 200,
+    chunk_overlap: int = 40,
+    max_chunk_chars: int = DEFAULT_MAX_CHUNK_CHARS,
+) -> list[str]:
     if chunk_size <= 0:
         raise ValueError("chunk_size must be positive")
     if chunk_overlap < 0 or chunk_overlap >= chunk_size:
         raise ValueError("chunk_overlap must be >= 0 and < chunk_size")
+    if max_chunk_chars <= 0:
+        raise ValueError("max_chunk_chars must be positive")
 
     words = text.split()
     if not words:
@@ -20,8 +39,11 @@ def chunk_text(text: str, chunk_size: int = 200, chunk_overlap: int = 40) -> lis
     step = chunk_size - chunk_overlap
     chunks: list[str] = []
     for start in range(0, len(words), step):
-        chunk = words[start : start + chunk_size]
-        chunks.append(" ".join(chunk))
+        chunk = " ".join(words[start : start + chunk_size])
+        if len(chunk) <= max_chunk_chars:
+            chunks.append(chunk)
+        else:
+            chunks.extend(_hard_split(chunk, max_chunk_chars))
         if start + chunk_size >= len(words):
             break
     return chunks
