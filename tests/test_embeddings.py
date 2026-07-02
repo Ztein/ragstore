@@ -3,7 +3,17 @@
 import httpx
 import pytest
 
-from ragstore.embeddings import EmbeddingClient
+from ragstore.embeddings import EmbeddingClient, EmbeddingContextLengthError
+
+
+def _client(provider, **extra):
+    return EmbeddingClient(
+        base_url=provider["embedding_base_url"],
+        model=provider["embedding_model"],
+        api_key=provider["embedding_api_key"],
+        dim=provider["embedding_dim"],
+        **extra,
+    )
 
 
 async def test_embed_returns_vectors_of_expected_dim(embedder):
@@ -46,3 +56,25 @@ async def test_provider_error_fails_loud(provider):
     )
     with pytest.raises(httpx.RequestError):  # connection error propagates, not swallowed
         await client.embed_one("hello")
+
+
+async def test_query_and_passage_prefixes_differ(provider):
+    # e5 is asymmetric: "query: X" and "passage: X" must yield different vectors.
+    asym = _client(provider, query_prefix="query: ", passage_prefix="passage: ")
+    q = await asym.embed_query("hello world")
+    p = (await asym.embed_passages(["hello world"]))[0]
+    assert max(abs(a - b) for a, b in zip(q, p, strict=True)) > 0.01
+
+
+async def test_no_prefix_is_symmetric(provider):
+    sym = _client(provider, query_prefix="", passage_prefix="")
+    q = await sym.embed_query("hello world")
+    p = (await sym.embed_passages(["hello world"]))[0]
+    assert max(abs(a - b) for a, b in zip(q, p, strict=True)) < 1e-2
+
+
+async def test_context_length_error_is_actionable(embedder):
+    # ~2000 tokens, well over e5's 512 window → a clear, actionable ragstore error.
+    too_long = " ".join(["ord"] * 2000)
+    with pytest.raises(EmbeddingContextLengthError, match="chunk_size"):
+        await embedder.embed([too_long])

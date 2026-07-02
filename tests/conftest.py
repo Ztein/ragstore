@@ -37,6 +37,8 @@ def provider() -> dict:
         "embedding_model": _require_env("EMBEDDING_MODEL"),
         "embedding_api_key": _require_env("EMBEDDING_API_KEY"),
         "embedding_dim": int(_require_env("EMBEDDING_DIM")),
+        "embedding_query_prefix": os.environ.get("EMBEDDING_QUERY_PREFIX", ""),
+        "embedding_passage_prefix": os.environ.get("EMBEDDING_PASSAGE_PREFIX", ""),
         "llm_base_url": _require_env("LLM_BASE_URL"),
         "llm_model": _require_env("LLM_MODEL"),
         "llm_api_key": _require_env("LLM_API_KEY"),

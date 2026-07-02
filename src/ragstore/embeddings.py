@@ -11,15 +11,28 @@ import httpx
 from ragstore.config import Settings
 
 
+class EmbeddingContextLengthError(RuntimeError):
+    """The input exceeded the embedding model's context window (actionable)."""
+
+
 class EmbeddingClient:
     def __init__(
-        self, base_url: str, model: str, api_key: str, dim: int, timeout: float = 60.0
+        self,
+        base_url: str,
+        model: str,
+        api_key: str,
+        dim: int,
+        timeout: float = 60.0,
+        query_prefix: str = "",
+        passage_prefix: str = "",
     ) -> None:
         self._url = base_url.rstrip("/") + "/embeddings"
         self._model = model
         self._api_key = api_key
         self._dim = dim
         self._timeout = timeout
+        self._query_prefix = query_prefix
+        self._passage_prefix = passage_prefix
 
     @classmethod
     def from_settings(cls, settings: Settings) -> EmbeddingClient:
@@ -28,6 +41,8 @@ class EmbeddingClient:
             model=settings.embedding_model,
             api_key=settings.embedding_api_key,
             dim=settings.embedding_dim,
+            query_prefix=settings.embedding_query_prefix,
+            passage_prefix=settings.embedding_passage_prefix,
         )
 
     @property
@@ -35,6 +50,7 @@ class EmbeddingClient:
         return self._dim
 
     async def embed(self, texts: list[str]) -> list[list[float]]:
+        """Embed raw texts (no prefix). Use embed_passages/embed_query for asymmetric models."""
         if not texts:
             return []
         async with httpx.AsyncClient(timeout=self._timeout) as client:
@@ -44,7 +60,14 @@ class EmbeddingClient:
                 headers={"Authorization": f"Bearer {self._api_key}"},
             )
         if resp.status_code != 200:
-            raise RuntimeError(f"embedding provider returned {resp.status_code}: {resp.text[:500]}")
+            body = resp.text[:500]
+            if resp.status_code == 400 and "context length" in body.lower():
+                raise EmbeddingContextLengthError(
+                    "an input exceeded the embedding model's context window "
+                    f"(model={self._model}): {body}. Lower the collection's chunk_size, "
+                    "or use a larger-context embedding model."
+                )
+            raise RuntimeError(f"embedding provider returned {resp.status_code}: {body}")
         data = resp.json()["data"]
         vectors = [d["embedding"] for d in sorted(data, key=lambda d: d["index"])]
         if len(vectors) != len(texts):
@@ -57,6 +80,14 @@ class EmbeddingClient:
                     f"embedding dimension mismatch: expected {self._dim}, got {len(v)}"
                 )
         return vectors
+
+    async def embed_passages(self, texts: list[str]) -> list[list[float]]:
+        """Embed documents/chunks (applies the passage prefix)."""
+        return await self.embed([self._passage_prefix + t for t in texts])
+
+    async def embed_query(self, text: str) -> list[float]:
+        """Embed a query (applies the query prefix)."""
+        return (await self.embed([self._query_prefix + text]))[0]
 
     async def embed_one(self, text: str) -> list[float]:
         return (await self.embed([text]))[0]

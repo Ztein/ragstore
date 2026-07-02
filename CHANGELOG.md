@@ -6,6 +6,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- **Asymmetric embeddings** (#3): configurable `EMBEDDING_QUERY_PREFIX` / `EMBEDDING_PASSAGE_PREFIX`
+  applied to queries vs. passages. Default empty = symmetric (e.g. OpenAI). For e5 set
+  `"query: "` / `"passage: "`; for instruction models (e5-instruct, NV-Embed/nemotron) put the
+  query instruction in `EMBEDDING_QUERY_PREFIX`. Embeddings now use `embed_query` vs
+  `embed_passages`; a question retrieves a differently-worded passage (validated against real e5).
+- Actionable `EmbeddingContextLengthError` when an input exceeds the model's context window
+  (names the model and points at `chunk_size`).
+
 ### Fixed
 - Default `chunk_size` lowered from 500 to **200 words** (overlap 100→40) so a chunk fits
   the common 512-token embedding window. Real-document eval surfaced that 500 words of dense

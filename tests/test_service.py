@@ -176,3 +176,13 @@ async def test_long_document_chunks_fit_embedding_window(service):
     assert n >= 2
     stats = await service.get_stats(cid)
     assert stats["chunk_count"] == n
+
+
+async def test_asymmetric_retrieval_question_finds_statement(service, worker):
+    # With e5 query/passage prefixes, a question retrieves the matching statement even
+    # though the wording differs (validates asymmetric encoding end to end).
+    cid = await service.create_collection("kb")
+    await _ingest(service, worker, cid, "france", "The capital of France is Paris.", version="v1")
+    await _ingest(service, worker, cid, "japan", "The capital of Japan is Tokyo.", version="v1")
+    result = await service.query([cid], "Which city is the French capital?", k=2, mode="semantic")
+    assert result["chunks"][0]["document_external_id"] == "france"

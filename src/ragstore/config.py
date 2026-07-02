@@ -37,6 +37,12 @@ class Settings(BaseSettings):
     embedding_model: str
     embedding_api_key: str
     embedding_dim: int
+    # Asymmetric encoding: prefixes applied to the query vs. passages before embedding.
+    # Default empty = symmetric (e.g. OpenAI). For e5: "query: " / "passage: ". For
+    # instruction models (e5-instruct, NV-Embed/nemotron): put the full query instruction
+    # in embedding_query_prefix and leave embedding_passage_prefix empty.
+    embedding_query_prefix: str = ""
+    embedding_passage_prefix: str = ""
 
     # Generation (LLM) — optional at startup, required only when used.
     llm_base_url: str | None = None

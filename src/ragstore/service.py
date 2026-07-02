@@ -253,7 +253,7 @@ class RagService:
         texts = chunk_text(content, coll.config["chunk_size"], coll.config["chunk_overlap"])
         if not texts:
             return 0
-        vectors = await self.embeddings.embed(texts)
+        vectors = await self.embeddings.embed_passages(texts)
         chunks = [
             {
                 "document_external_id": external_id,
@@ -286,7 +286,7 @@ class RagService:
     ) -> dict[str, Any]:
         for cid in collection_ids:
             await self.get_collection(cid)
-        vector = await self.embeddings.embed_one(text)
+        vector = await self.embeddings.embed_query(text)
         chunks = await self.weaviate.search(
             collection_ids=collection_ids,
             vector=vector,
