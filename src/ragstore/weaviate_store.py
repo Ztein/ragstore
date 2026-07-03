@@ -40,7 +40,43 @@ _PROPERTIES = [
     Property(name="classification", data_type=DataType.TEXT, tokenization=Tokenization.FIELD),
     Property(name="acl_principals", data_type=DataType.TEXT_ARRAY, tokenization=Tokenization.FIELD),
     Property(name="metadata", data_type=DataType.TEXT, tokenization=Tokenization.FIELD),
+    # Flattened "key=value" entries for the scalar metadata fields, so arbitrary
+    # metadata keys are pre-filterable (Weaviate can't filter into a JSON string).
+    Property(name="metadata_kv", data_type=DataType.TEXT_ARRAY, tokenization=Tokenization.FIELD),
 ]
+
+# Filter keys that are first-class chunk properties; everything else is treated as a
+# metadata field and matched against `metadata_kv`.
+_TOP_LEVEL_FILTER_FIELDS = {"document_external_id", "classification", "source_uri", "title"}
+
+
+def _kv_entry(key: str, value: Any) -> str:
+    """Encode one metadata key/value as a `metadata_kv` entry. Raises on values that
+    cannot be represented (fail loud — a filter on such a value must 400, not pass)."""
+    if "=" in key:
+        raise ValueError(f"unsupported filter field {key!r}: '=' is not allowed in field names")
+    if isinstance(value, bool):
+        encoded = "true" if value else "false"
+    elif isinstance(value, int | float):
+        encoded = json.dumps(value)
+    elif isinstance(value, str):
+        encoded = value
+    else:
+        raise ValueError(
+            f"unsupported filter value for field {key!r}: expected string, number or "
+            f"boolean, got {type(value).__name__}"
+        )
+    return f"{key}={encoded}"
+
+
+def _metadata_kv(metadata: dict[str, Any]) -> list[str]:
+    """Index-time flattening: only scalar values are filterable; nested values stay
+    available in the `metadata` JSON but cannot be used as query filters."""
+    return [
+        _kv_entry(k, v)
+        for k, v in metadata.items()
+        if isinstance(k, str) and "=" not in k and isinstance(v, str | int | float | bool)
+    ]
 
 
 class WeaviateStore:
@@ -98,6 +134,14 @@ class WeaviateStore:
                 multi_tenancy_config=Configure.multi_tenancy(enabled=True),
                 properties=_PROPERTIES,
             )
+            return
+        # Migration: add properties introduced after the collection was created
+        # (existing chunks lack them until the collection is reindexed).
+        coll = self._chunks()
+        existing = {p.name for p in (await coll.config.get()).properties}
+        for prop in _PROPERTIES:
+            if prop.name not in existing:
+                await coll.config.add_property(prop)
 
     def _chunks(self):
         return self.client.collections.get(CHUNK_CLASS)
@@ -133,6 +177,7 @@ class WeaviateStore:
                     "classification": c.get("classification") or "",
                     "acl_principals": c.get("acl_principals") or [],
                     "metadata": json.dumps(c.get("metadata") or {}),
+                    "metadata_kv": _metadata_kv(c.get("metadata") or {}),
                 },
                 vector=c["vector"],
             )
@@ -209,8 +254,12 @@ class WeaviateStore:
         clauses = []
         if filters:
             for key, value in filters.items():
-                if key in ("classification", "document_external_id"):
+                if key in _TOP_LEVEL_FILTER_FIELDS:
                     clauses.append(Filter.by_property(key).equal(value))
+                else:
+                    clauses.append(
+                        Filter.by_property("metadata_kv").contains_any([_kv_entry(key, value)])
+                    )
         if principal:
             clauses.append(Filter.by_property("acl_principals").contains_any([principal]))
         if not clauses:

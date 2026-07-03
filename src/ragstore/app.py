@@ -22,7 +22,7 @@ from ragstore.service import NotFoundError, RagService
 from ragstore.sqlite_store import SqliteStore
 from ragstore.weaviate_store import WeaviateStore
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 PUBLIC_PATHS = {"/health", "/ready", "/version"}
 
 
@@ -205,6 +205,12 @@ def _v1_router() -> APIRouter:
     ):
         return await svc.list_documents(collection_id, None, limit, offset)
 
+    @router.get("/jobs")
+    async def list_jobs(
+        state: str | None = None, limit: int = 100, svc: RagService = Depends(get_service)
+    ):
+        return {"jobs": await svc.list_jobs(state, limit)}
+
     @router.get("/jobs/{job_id}")
     async def job_status(job_id: str, svc: RagService = Depends(get_service)):
         return await svc.get_job_status(job_id)
@@ -235,9 +241,19 @@ def _register_ops(app: FastAPI) -> None:
         return {"version": VERSION, "api": "v1"}
 
     @app.get("/ready")
-    async def ready(svc: RagService = Depends(get_service)):
+    async def ready(request: Request, svc: RagService = Depends(get_service)):
         try:
             await svc.ready()
         except Exception as exc:  # noqa: BLE001 — surface as 503, fail loud in body
             raise HTTPException(status_code=503, detail=f"not ready: {exc}") from exc
-        return {"status": "ready"}
+        # A dead ingestion worker must be visible from the outside: jobs would sit
+        # queued forever while the API keeps answering. Fail the readiness check.
+        worker = getattr(request.app.state, "worker", None)
+        if worker is None or not worker.alive:
+            raise HTTPException(
+                status_code=503, detail="not ready: ingestion worker is not running"
+            )
+        return {
+            "status": "ready",
+            "worker": {"alive": True, "last_heartbeat_at": worker.last_heartbeat_at},
+        }

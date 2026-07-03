@@ -138,3 +138,24 @@ async def test_claim_next_job_survives_concurrent_commits(store):
 
     assert len(claimed) == 30
     assert len(set(claimed)) == 30, "every job claimed exactly once"
+
+
+async def test_list_jobs_filters_by_state(store):
+    cid = await store.create_collection("docs", CFG)
+    a = await store.enqueue_job("upsert", cid, "a", {})
+    b = await store.enqueue_job("upsert", cid, "b", {})
+    claimed = await store.claim_next_job()
+    assert claimed["id"] == a
+    await store.finish_job(a, "failed", error="boom")
+
+    all_jobs = await store.list_jobs()
+    assert [j["id"] for j in all_jobs] == [a, b]
+
+    queued = await store.list_jobs(state="queued")
+    assert [(j["id"], j["state"]) for j in queued] == [(b, "queued")]
+
+    failed = await store.list_jobs(state="failed")
+    assert [(j["id"], j["error"]) for j in failed] == [(a, "boom")]
+
+    assert await store.list_jobs(state="done") == []
+    assert await store.list_jobs(limit=1) == all_jobs[:1]

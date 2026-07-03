@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from datetime import UTC, datetime
 
 from ragstore.service import RagService
 
@@ -21,10 +22,19 @@ class IngestionWorker:
         self._poll_interval = poll_interval
         self._task: asyncio.Task | None = None
         self._stop = asyncio.Event()
+        self.last_heartbeat_at: str | None = None
+
+    @property
+    def alive(self) -> bool:
+        return self._task is not None and not self._task.done()
 
     def start(self) -> None:
         self._stop.clear()
+        self._beat()
         self._task = asyncio.create_task(self._run(), name="ragstore-ingestion-worker")
+
+    def _beat(self) -> None:
+        self.last_heartbeat_at = datetime.now(UTC).isoformat()
 
     async def stop(self) -> None:
         self._stop.set()
@@ -34,6 +44,7 @@ class IngestionWorker:
 
     async def _run(self) -> None:
         while not self._stop.is_set():
+            self._beat()
             try:
                 processed = await self.run_once()
             except Exception:  # noqa: BLE001 — the loop must outlive any one iteration

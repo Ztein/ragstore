@@ -3,6 +3,7 @@ hybrid search. No mocks/fakes: vectors come from the real embedding provider."""
 
 import uuid
 
+import pytest
 import pytest_asyncio
 
 APPLE = "apple banana fruit salad sweet"
@@ -34,6 +35,7 @@ async def seeded(wstore, vecs):
                 title="Fruit",
                 classification="public",
                 acl_principals=["grp-1"],
+                metadata={"source": "test", "year": 2024, "draft": True},
             ),
             _chunk(
                 "doc-b",
@@ -43,6 +45,7 @@ async def seeded(wstore, vecs):
                 title="Veg",
                 classification="internal",
                 acl_principals=["grp-2"],
+                metadata={"source": "other", "year": 2025, "draft": False},
             ),
         ],
     )
@@ -86,6 +89,76 @@ async def test_filter_by_classification(wstore, seeded, vecs):
         filters={"classification": "internal"},
     )
     assert {r["document_external_id"] for r in results} == {"doc-b"}
+
+
+async def test_filter_by_metadata_field(wstore, seeded, vecs):
+    """The doclib repro: filters={"source": ...} must pre-filter, in every mode."""
+    for mode in ("semantic", "keyword", "hybrid"):
+        results = await wstore.search(
+            [seeded],
+            vector=vecs["apple"],
+            text="apple carrot",
+            k=5,
+            mode=mode,
+            filters={"source": "other"},
+        )
+        assert {r["document_external_id"] for r in results} == {"doc-b"}, mode
+
+
+async def test_filter_by_numeric_and_bool_metadata(wstore, seeded, vecs):
+    results = await wstore.search(
+        [seeded], vector=vecs["apple"], text="", k=5, mode="semantic", filters={"year": 2024}
+    )
+    assert {r["document_external_id"] for r in results} == {"doc-a"}
+    results = await wstore.search(
+        [seeded], vector=vecs["apple"], text="", k=5, mode="semantic", filters={"draft": False}
+    )
+    assert {r["document_external_id"] for r in results} == {"doc-b"}
+
+
+async def test_filters_combine_as_and(wstore, seeded, vecs):
+    results = await wstore.search(
+        [seeded],
+        vector=vecs["apple"],
+        text="",
+        k=5,
+        mode="semantic",
+        filters={"source": "test", "classification": "public"},
+    )
+    assert {r["document_external_id"] for r in results} == {"doc-a"}
+    results = await wstore.search(
+        [seeded],
+        vector=vecs["apple"],
+        text="",
+        k=5,
+        mode="semantic",
+        filters={"source": "test", "classification": "internal"},
+    )
+    assert results == []
+
+
+async def test_filter_on_absent_field_returns_empty(wstore, seeded, vecs):
+    results = await wstore.search(
+        [seeded],
+        vector=vecs["apple"],
+        text="",
+        k=5,
+        mode="semantic",
+        filters={"no_such_field": "x"},
+    )
+    assert results == []
+
+
+async def test_filter_with_unsupported_value_raises(wstore, seeded, vecs):
+    with pytest.raises(ValueError, match="unsupported filter value"):
+        await wstore.search(
+            [seeded],
+            vector=vecs["apple"],
+            text="",
+            k=5,
+            mode="semantic",
+            filters={"source": {"nested": 1}},
+        )
 
 
 async def test_principal_security_trimming(wstore, seeded, vecs):

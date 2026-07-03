@@ -306,6 +306,20 @@ class SqliteStore:
     async def get_job(self, job_id: str) -> dict[str, Any] | None:
         return await self._get_job(job_id)
 
+    @_locked
+    async def list_jobs(
+        self, state: JobState | None = None, limit: int = 100
+    ) -> list[dict[str, Any]]:
+        """Jobs in queue order (oldest first), optionally filtered by state."""
+        if state is None:
+            cur = await self.db.execute("SELECT * FROM jobs ORDER BY created_at LIMIT ?", (limit,))
+        else:
+            cur = await self.db.execute(
+                "SELECT * FROM jobs WHERE state = ? ORDER BY created_at LIMIT ?",
+                (state, limit),
+            )
+        return [self._row_to_job(r) for r in await cur.fetchall()]
+
     async def _get_job(self, job_id: str) -> dict[str, Any] | None:
         cur = await self.db.execute("SELECT * FROM jobs WHERE id = ?", (job_id,))
         row = await cur.fetchone()

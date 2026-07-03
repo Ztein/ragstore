@@ -4,9 +4,21 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.3.0] - 2026-07-03
 
 ### Added
+- **Query `filters` are now applied** as a Weaviate `where` pre-filter. Scalar metadata
+  fields are flattened into a filterable `metadata_kv` property at index time; top-level
+  fields (`document_external_id`, `classification`, `source_uri`, `title`) filter on
+  their own properties. Unsupported filter values (nested objects/arrays) return **400**
+  instead of being silently ignored. Note: chunks indexed before 0.3.0 lack
+  `metadata_kv` — run `POST /v1/collections/{id}/reindex` to make old documents
+  metadata-filterable.
+- **Job-queue observability:** `GET /v1/jobs?state=queued&limit=100` lists jobs in queue
+  order (no payload). Unknown `state` → 400.
+- **Worker heartbeat in `/ready`:** the response now includes
+  `worker.{alive,last_heartbeat_at}`, and `/ready` returns **503** when the ingestion
+  worker is not running — a dead worker is visible from the outside.
 - **Asymmetric embeddings** (#3): configurable `EMBEDDING_QUERY_PREFIX` / `EMBEDDING_PASSAGE_PREFIX`
   applied to queries vs. passages. Default empty = symmetric (e.g. OpenAI). For e5 set
   `"query: "` / `"passage: "`; for instruction models (e5-instruct, NV-Embed/nemotron) put the
@@ -16,6 +28,13 @@ All notable changes to this project are documented here. The format follows
   (names the model and points at `chunk_size`).
 
 ### Fixed
+- Ingestion worker died on shared-connection transaction races; job claim is now an
+  atomic `UPDATE…RETURNING` behind a store-wide lock and the worker loop survives
+  per-iteration exceptions.
+- Chunker enforces a hard character cap (900 chars) so URL-dense or token-dense text
+  cannot exceed the embedding context window.
+- Embedding calls are batched (100 inputs/request) so large documents no longer hit
+  provider payload limits.
 - Default `chunk_size` lowered from 500 to **200 words** (overlap 100→40) so a chunk fits
   the common 512-token embedding window. Real-document eval surfaced that 500 words of dense
   prose (~900 tokens) was rejected by the embedding provider (400 — over context length).

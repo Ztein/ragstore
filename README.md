@@ -43,8 +43,9 @@ Or run the whole thing (ragstore + Weaviate) with
 Two surfaces, one service (Bearer auth on everything except `/health`, `/ready`, `/version`):
 
 - **Native `/v1`** — the full feature set: `POST /v1/collections`, async ingestion
-  (`POST /v1/collections/{id}/documents` → `job_id`, `GET /v1/jobs/{id}`), hybrid retrieval
-  and optional generation (`POST /v1/query`), `reindex`, `delete-by-filter`, stats.
+  (`POST /v1/collections/{id}/documents` → `job_id`, `GET /v1/jobs/{id}`, queue view via
+  `GET /v1/jobs?state=queued`), hybrid retrieval with metadata pre-filters and optional
+  generation (`POST /v1/query`), `reindex`, `delete-by-filter`, stats.
 - **rag_api-compatible (root)** — `/health`, `/ids`, `/documents`, `/query`,
   `/query_multiple`, `/embed`. `entity_id` → collection, `file_id` → document.
   See [docs/migration-from-rag_api.md](docs/migration-from-rag_api.md).

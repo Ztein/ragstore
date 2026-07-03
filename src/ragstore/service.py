@@ -21,6 +21,9 @@ class NotFoundError(Exception):
     """Raised when a referenced collection or job does not exist."""
 
 
+JOB_STATES = ("queued", "running", "done", "failed")
+
+
 class RagService:
     def __init__(
         self,
@@ -196,6 +199,27 @@ class RagService:
             "error": job["error"],
             "chunks": job["chunks"],
         }
+
+    async def list_jobs(self, state: str | None = None, limit: int = 100) -> list[dict[str, Any]]:
+        """Job-queue view for observability. No payload — it holds document content."""
+        if state is not None and state not in JOB_STATES:
+            raise ValueError(
+                f"unknown job state: {state!r} (expected one of {', '.join(JOB_STATES)})"
+            )
+        jobs = await self.sqlite.list_jobs(state, limit)
+        fields = (
+            "id",
+            "type",
+            "collection_id",
+            "external_id",
+            "state",
+            "error",
+            "chunks",
+            "created_at",
+            "started_at",
+            "finished_at",
+        )
+        return [{k: job[k] for k in fields} for job in jobs]
 
     async def reindex(self, collection_id: str) -> str:
         await self.get_collection(collection_id)
