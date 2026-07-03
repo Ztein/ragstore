@@ -213,3 +213,22 @@ async def test_worker_loop_survives_claim_exception(worker, monkeypatch):
         assert calls["n"] >= 2, "worker kept polling after the failure"
     finally:
         await worker.stop()
+
+
+async def test_unknown_chunk_strategy_fails_at_create(service):
+    with pytest.raises(ValueError, match="unknown chunk_strategy"):
+        await service.create_collection("bad", {"chunk_strategy": "nope"})
+
+
+async def test_contextual_headings_strategy_e2e(service, worker):
+    cid = await service.create_collection("kb", {"chunk_strategy": "contextual_headings"})
+    md = (
+        "# Employee Handbook\n"
+        "## Vacation\nEmployees get 25 paid vacation days per year.\n"
+        "## Remote work\nFully remote work is supported for all staff.\n"
+    )
+    await _ingest(service, worker, cid, "hb", md, {"title": "Handbook", "path": "/hr/hb.md"})
+    result = await service.query([cid], "How many vacation days do employees get?", k=3)
+    assert result["chunks"][0]["document_external_id"] == "hb"
+    # the heading context is embedded into the stored chunk text
+    assert any("Employee Handbook" in c["text"] for c in result["chunks"])

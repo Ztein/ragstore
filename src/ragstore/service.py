@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from ragstore.chunker import chunk_text
+from ragstore.chunking import get_chunker
 from ragstore.config import Settings
 from ragstore.embeddings import EmbeddingClient
 from ragstore.llm import LLMClient
@@ -49,12 +49,15 @@ class RagService:
         # (fail loud), so the default must be safe for the smallest common model.
         config.setdefault("chunk_size", 200)
         config.setdefault("chunk_overlap", 40)
+        config.setdefault("chunk_strategy", self.settings.chunk_default_strategy)
         config.setdefault("hybrid", True)
         if config["embedding_dim"] != self.settings.embedding_dim:
             raise ValueError(
                 f"embedding_dim {config['embedding_dim']} does not match the deployment's "
                 f"EMBEDDING_DIM {self.settings.embedding_dim}"
             )
+        # Validate the chunking strategy + its params now (fail loud at create time).
+        get_chunker(config)
         collection_id = await self.sqlite.create_collection(name, config)
         await self.weaviate.ensure_tenant(collection_id)
         return collection_id
@@ -274,24 +277,24 @@ class RagService:
     async def _index_document(
         self, coll: Collection, external_id: str, content: str, metadata: dict[str, Any]
     ) -> int:
-        texts = chunk_text(content, coll.config["chunk_size"], coll.config["chunk_overlap"])
-        if not texts:
+        pieces = get_chunker(coll.config).chunk(content, metadata)
+        if not pieces:
             return 0
-        vectors = await self.embeddings.embed_passages(texts)
+        vectors = await self.embeddings.embed_passages([p.text for p in pieces])
         chunks = [
             {
                 "document_external_id": external_id,
                 "seq": seq,
-                "text": text,
+                "text": piece.text,
                 "title": metadata.get("title"),
                 "source_uri": metadata.get("source_uri"),
-                "location": {"chunk": seq},
+                "location": {"chunk": seq, **piece.metadata},
                 "classification": metadata.get("classification"),
                 "acl_principals": metadata.get("acl_principals") or [],
                 "metadata": metadata,
                 "vector": vector,
             }
-            for seq, (text, vector) in enumerate(zip(texts, vectors, strict=True))
+            for seq, (piece, vector) in enumerate(zip(pieces, vectors, strict=True))
         ]
         return await self.weaviate.add_chunks(coll.id, chunks)
 

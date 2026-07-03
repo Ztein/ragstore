@@ -44,6 +44,9 @@ class Settings(BaseSettings):
     embedding_query_prefix: str = ""
     embedding_passage_prefix: str = ""
 
+    # Default chunking strategy for new collections (override per-collection in config).
+    chunk_default_strategy: str = "sliding_window"
+
     # Generation (LLM) — optional at startup, required only when used.
     llm_base_url: str | None = None
     llm_model: str | None = None

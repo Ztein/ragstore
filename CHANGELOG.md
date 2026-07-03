@@ -4,6 +4,19 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **Pluggable chunking strategies** (#1): an abstract `ChunkingMethod` (with `chunk()` and a
+  per-document `fits()`) + a registry, and three built-ins:
+  - `sliding_window` — the robust word-window baseline (default).
+  - `markdown_structure` — split on markdown headings into sections (heading trail in metadata).
+  - `contextual_headings` — structure-aware chunks prefixed with the document title, path, and
+    heading trail ("context to the context"); `fits()` bows out when a document has too many
+    headings (`heading_max`, default 40).
+  Chosen per collection via `config.chunk_strategy` (deployment default `CHUNK_DEFAULT_STRATEGY`);
+  the strategy + its params are validated at collection-create time (unknown/invalid → 400).
+
 ## [0.3.0] - 2026-07-03
 
 ### Added
