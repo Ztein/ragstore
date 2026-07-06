@@ -62,6 +62,66 @@ def get_chunker(config: dict[str, Any]) -> ChunkingMethod:
     return cls.from_config(config)
 
 
+# Reserved doc-metadata keys carrying an explicit per-document strategy override
+# (highest precedence). Recorded on the document so it survives reindex.
+DOC_STRATEGY_KEY = "_chunk_strategy"
+DOC_PARAMS_KEY = "_chunk_params"
+
+# Deterministic priority for ``chunk_strategy: "auto"`` — most structure-aware first,
+# ending with a strategy whose ``fits()`` is unconditionally True (the fallback).
+AUTO_STRATEGY = "auto"
+AUTO_PRIORITY = ("contextual_headings", "markdown_structure", "sliding_window")
+
+
+def validate_chunk_config(config: dict[str, Any]) -> None:
+    """Validate a collection's chunking config at create time (fail loud).
+
+    Accepts the literal ``"auto"`` (validates every candidate builds) in addition to a
+    concrete registered strategy.
+    """
+    if config.get("chunk_strategy") == AUTO_STRATEGY:
+        for name in AUTO_PRIORITY:
+            get_chunker({**config, "chunk_strategy": name})
+        return
+    get_chunker(config)
+
+
+def select_chunker(
+    collection_config: dict[str, Any],
+    doc_metadata: dict[str, Any],
+    text: str,
+) -> tuple[ChunkingMethod, str]:
+    """Resolve the chunking method for a single document.
+
+    Precedence: explicit per-document override (``_chunk_strategy`` in ``doc_metadata``)
+    > collection ``chunk_strategy`` (which may be the literal ``"auto"``) > deployment
+    default. Returns the built method and its strategy name (for observability + reindex
+    correctness). Fails loud on an unknown/invalid override.
+    """
+    override = doc_metadata.get(DOC_STRATEGY_KEY)
+    if override is not None:
+        if override == AUTO_STRATEGY:
+            raise ValueError(
+                "per-document chunk_strategy override must be a concrete strategy, not 'auto'"
+            )
+        params = doc_metadata.get(DOC_PARAMS_KEY) or {}
+        if not isinstance(params, dict):
+            raise ValueError(f"{DOC_PARAMS_KEY} must be an object, got {type(params).__name__}")
+        merged = {**collection_config, **params, "chunk_strategy": override}
+        return get_chunker(merged), override
+
+    if collection_config.get("chunk_strategy") == AUTO_STRATEGY:
+        for name in AUTO_PRIORITY:
+            candidate = get_chunker({**collection_config, "chunk_strategy": name})
+            if candidate.fits(text, doc_metadata):
+                return candidate, name
+        # AUTO_PRIORITY ends with sliding_window (fits() == True), so this is unreachable.
+        raise ValueError("no chunking strategy fit the document")  # pragma: no cover
+
+    name = collection_config.get("chunk_strategy", "sliding_window")
+    return get_chunker(collection_config), name
+
+
 def _int_param(config: dict[str, Any], key: str, default: int, minimum: int = 1) -> int:
     value = config.get(key, default)
     if not isinstance(value, int) or isinstance(value, bool) or value < minimum:

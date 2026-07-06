@@ -188,6 +188,52 @@ async def test_asymmetric_retrieval_question_finds_statement(service, worker):
     assert result["chunks"][0]["document_external_id"] == "france"
 
 
+async def test_per_document_strategy_override_recorded_and_survives_reindex(service, worker):
+    # Collection defaults to sliding_window; this document overrides to markdown_structure.
+    cid = await service.create_collection("docs")
+    md = "# Guide\nintro paragraph\n## Setup\ninstall the widget carefully now\n"
+    job_id = await service.upsert(
+        cid, "g", md, {"title": "Guide"}, "v1", chunk_strategy="markdown_structure"
+    )
+    assert await worker.run_once() is True
+    assert (await service.get_job_status(job_id))["state"] == "done"
+
+    res = await service.query([cid], "install the widget", k=3, mode="semantic")
+    assert res["chunks"][0]["location"]["strategy"] == "markdown_structure"
+
+    # The override is recorded on the document → reindex re-applies it (not the default).
+    rjob = await service.reindex(cid)
+    assert await worker.run_once() is True
+    assert (await service.get_job_status(rjob))["state"] == "done"
+    res2 = await service.query([cid], "install the widget", k=3, mode="semantic")
+    assert res2["chunks"][0]["location"]["strategy"] == "markdown_structure"
+
+
+async def test_auto_strategy_selects_per_document(service, worker):
+    # "auto" picks per document: structured → contextual_headings, flat prose → sliding_window.
+    cid = await service.create_collection("mixed", {"chunk_strategy": "auto"})
+    md = "# Title\nintro\n## A\nalpha content lives here\n"
+    flat = "plain flat prose about apples and oranges with no headings anywhere at all"
+    await _ingest(service, worker, cid, "structured", md, meta={"title": "T"})
+    await _ingest(service, worker, cid, "flat", flat, meta={"title": "F"})
+
+    r_struct = await service.query(
+        [cid], "alpha content", k=3, mode="semantic", filters={"document_external_id": "structured"}
+    )
+    assert r_struct["chunks"][0]["location"]["strategy"] == "contextual_headings"
+
+    r_flat = await service.query(
+        [cid], "apples and oranges", k=3, mode="semantic", filters={"document_external_id": "flat"}
+    )
+    assert r_flat["chunks"][0]["location"]["strategy"] == "sliding_window"
+
+
+async def test_upsert_invalid_override_fails_loud(service):
+    cid = await service.create_collection("docs")
+    with pytest.raises(ValueError, match="unknown chunk_strategy"):
+        await service.upsert(cid, "a", "hello world", META, "v1", chunk_strategy="nope")
+
+
 async def test_worker_loop_survives_claim_exception(worker, monkeypatch):
     """Regression (2026-07-02): an exception in claim_next_job (outside the
     per-job try/except) killed the worker task permanently — every later job

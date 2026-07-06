@@ -16,6 +16,23 @@ All notable changes to this project are documented here. The format follows
     headings (`heading_max`, default 40).
   Chosen per collection via `config.chunk_strategy` (deployment default `CHUNK_DEFAULT_STRATEGY`);
   the strategy + its params are validated at collection-create time (unknown/invalid → 400).
+- **Per-document chunking selection** (#4): `POST /v1/collections/{id}/documents` accepts an
+  optional per-document `chunk_strategy` (+ `chunk_params`), validated at request time
+  (unknown/invalid → 400) and highest precedence. A collection's `chunk_strategy` may be the
+  literal `"auto"`, which picks a strategy per document via `fits()` in a deterministic
+  priority order (`contextual_headings → markdown_structure → sliding_window`). The chosen
+  strategy is recorded on each chunk's `location.strategy`; explicit overrides persist with
+  the document so they survive `reindex`. Precedence: per-document override > collection
+  `chunk_strategy` (may be `"auto"`) > `CHUNK_DEFAULT_STRATEGY`.
+- **Secret files** (#5): every secret (`RAGSTORE_API_KEY`, `EMBEDDING_API_KEY`, `LLM_API_KEY`,
+  `WEAVIATE_API_KEY`) also accepts a `<NAME>_FILE` variant that reads the value from a mounted
+  file (Docker/Kubernetes secret-file pattern; the value is stripped). Setting both the inline
+  value and its `_FILE` fails loud, as does a `_FILE` pointing at a missing/empty file. Config
+  vs. secrets is now documented in `docs/configuration.md` and `SECURITY.md`, and `.env.example`
+  separates the two.
+- **Decision record**: `docs/decisions/0001-build-vs-adopt-rag_api.md` (#2) — documents the
+  choice to keep building ragstore rather than adopt danny-avila/rag_api, with rationale and
+  the ideas borrowed from it.
 
 ## [0.3.0] - 2026-07-03
 
