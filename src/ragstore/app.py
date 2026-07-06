@@ -22,7 +22,7 @@ from ragstore.service import NotFoundError, RagService
 from ragstore.sqlite_store import SqliteStore
 from ragstore.weaviate_store import WeaviateStore
 
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 PUBLIC_PATHS = {"/health", "/ready", "/version"}
 
 

@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-07-06
+
 ### Added
 - **Pluggable chunking strategies** (#1): an abstract `ChunkingMethod` (with `chunk()` and a
   per-document `fits()`) + a registry, and three built-ins:
