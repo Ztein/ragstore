@@ -9,9 +9,16 @@ from ragstore.chunking import (
     available,
     get_chunker,
 )
-from ragstore.chunking.base import Chunk
+from ragstore.chunking.base import (
+    DOC_PARAMS_KEY,
+    DOC_STRATEGY_KEY,
+    Chunk,
+    select_chunker,
+    validate_chunk_config,
+)
 
 MD = "# Title\nintro\n## A\nalpha text\n## B\nbeta text\n"
+PLAIN = "just some flat prose with no markdown headings whatsoever here"
 
 
 def test_registry_has_the_three():
@@ -66,3 +73,70 @@ def test_contextual_headings_fit_guard_on_many_headings():
     many = "\n".join(f"# H{i}\nbody{i}" for i in range(10))
     assert c.fits(many, {}) is False
     assert c.fits(MD, {}) is True
+
+
+# --- Per-document selection (#4) ---------------------------------------------
+
+
+def test_select_uses_collection_strategy_by_default():
+    chunker, name = select_chunker({"chunk_strategy": "markdown_structure"}, {}, MD)
+    assert name == "markdown_structure"
+    assert isinstance(chunker, MarkdownStructure)
+
+
+def test_select_per_document_override_wins_over_collection():
+    # Collection says sliding_window, but the document overrides to markdown_structure.
+    chunker, name = select_chunker(
+        {"chunk_strategy": "sliding_window"},
+        {DOC_STRATEGY_KEY: "markdown_structure"},
+        MD,
+    )
+    assert name == "markdown_structure"
+    assert isinstance(chunker, MarkdownStructure)
+
+
+def test_select_override_applies_params():
+    chunker, name = select_chunker(
+        {"chunk_strategy": "sliding_window"},
+        {DOC_STRATEGY_KEY: "contextual_headings", DOC_PARAMS_KEY: {"heading_max": 3}},
+        MD,
+    )
+    assert name == "contextual_headings"
+    assert isinstance(chunker, ContextualHeadings)
+    assert chunker.heading_max == 3
+
+
+def test_select_unknown_override_fails_loud():
+    with pytest.raises(ValueError, match="unknown chunk_strategy"):
+        select_chunker({}, {DOC_STRATEGY_KEY: "nope"}, MD)
+
+
+def test_select_auto_override_is_rejected():
+    with pytest.raises(ValueError, match="auto"):
+        select_chunker({}, {DOC_STRATEGY_KEY: "auto"}, MD)
+
+
+def test_select_auto_picks_contextual_for_structured_doc():
+    # Structured doc, few headings → highest-priority contextual_headings fits.
+    chunker, name = select_chunker({"chunk_strategy": "auto"}, {}, MD)
+    assert name == "contextual_headings"
+    assert isinstance(chunker, ContextualHeadings)
+
+
+def test_select_auto_falls_back_to_markdown_when_headings_dense():
+    many = "\n".join(f"# H{i}\nbody{i}" for i in range(60))
+    chunker, name = select_chunker({"chunk_strategy": "auto", "heading_max": 40}, {}, many)
+    assert name == "markdown_structure"
+
+
+def test_select_auto_falls_back_to_sliding_window_for_flat_prose():
+    chunker, name = select_chunker({"chunk_strategy": "auto"}, {}, PLAIN)
+    assert name == "sliding_window"
+    assert isinstance(chunker, SlidingWindow)
+
+
+def test_validate_chunk_config_accepts_auto():
+    # "auto" is valid at collection-create time even though get_chunker alone rejects it.
+    validate_chunk_config({"chunk_strategy": "auto"})
+    with pytest.raises(ValueError, match="unknown chunk_strategy"):
+        validate_chunk_config({"chunk_strategy": "nonsense"})

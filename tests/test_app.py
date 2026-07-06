@@ -126,6 +126,15 @@ async def test_full_ingest_query_flow(api, worker):
     assert r.json()["chunks"][0]["document_external_id"] == "a"
 
 
+async def test_upsert_invalid_chunk_strategy_is_400(api):
+    cid = (await api.post("/v1/collections", json={"name": "docs"})).json()["id"]
+    r = await api.post(
+        f"/v1/collections/{cid}/documents",
+        json={"external_id": "a", "content": "hello", "chunk_strategy": "nonsense"},
+    )
+    assert r.status_code == 400, r.text
+
+
 async def test_query_filters_are_applied(api, worker):
     """The doclib repro: two docs, metadata.source test/other — filters must apply."""
     cid = (await api.post("/v1/collections", json={"name": "docs"})).json()["id"]

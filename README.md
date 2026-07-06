@@ -53,6 +53,22 @@ Two surfaces, one service (Bearer auth on everything except `/health`, `/ready`,
 Interactive docs at `/docs`; the schema is exported to
 [`docs/openapi.json`](docs/openapi.json) (`make openapi`).
 
+## Chunking
+
+Pluggable strategies, chosen per collection **or per document**:
+
+- `sliding_window` — robust word-window baseline (default); always applies.
+- `markdown_structure` — split on markdown headings into sections.
+- `contextual_headings` — structure-aware chunks prefixed with the document title/path +
+  heading trail ("context to the context").
+
+A collection's `chunk_strategy` may be `"auto"` to pick per document by fit
+(`contextual_headings → markdown_structure → sliding_window`). A single document can override
+via `chunk_strategy` (+ `chunk_params`) on `POST /v1/collections/{id}/documents`. Precedence:
+per-document override > collection `chunk_strategy` (may be `"auto"`) > `CHUNK_DEFAULT_STRATEGY`.
+Changing a document's effective strategy requires a **reindex**. See
+[docs/configuration.md](docs/configuration.md#per-document-strategy-selection).
+
 ## Content extraction (figmark)
 
 ragstore is text-in. For PDFs/Office docs, extract first with

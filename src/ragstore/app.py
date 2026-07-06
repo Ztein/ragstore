@@ -39,6 +39,10 @@ class UpsertRequest(BaseModel):
     content: str
     metadata: dict[str, Any] = Field(default_factory=dict)
     version_token: str | None = None
+    # Optional per-document chunking override (highest precedence). A concrete strategy
+    # name (not "auto"); validated at request time (unknown/invalid → 400).
+    chunk_strategy: str | None = None
+    chunk_params: dict[str, Any] | None = None
 
 
 class DeleteByFilterRequest(BaseModel):
@@ -180,7 +184,13 @@ def _v1_router() -> APIRouter:
         collection_id: str, body: UpsertRequest, svc: RagService = Depends(get_service)
     ):
         job_id = await svc.upsert(
-            collection_id, body.external_id, body.content, body.metadata, body.version_token
+            collection_id,
+            body.external_id,
+            body.content,
+            body.metadata,
+            body.version_token,
+            chunk_strategy=body.chunk_strategy,
+            chunk_params=body.chunk_params,
         )
         return {"job_id": job_id}
 

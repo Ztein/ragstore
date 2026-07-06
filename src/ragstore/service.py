@@ -9,7 +9,12 @@ from __future__ import annotations
 
 from typing import Any
 
-from ragstore.chunking import get_chunker
+from ragstore.chunking import (
+    DOC_PARAMS_KEY,
+    DOC_STRATEGY_KEY,
+    select_chunker,
+    validate_chunk_config,
+)
 from ragstore.config import Settings
 from ragstore.embeddings import EmbeddingClient
 from ragstore.llm import LLMClient
@@ -57,7 +62,8 @@ class RagService:
                 f"EMBEDDING_DIM {self.settings.embedding_dim}"
             )
         # Validate the chunking strategy + its params now (fail loud at create time).
-        get_chunker(config)
+        # Accepts the literal "auto" (per-document selection at index time).
+        validate_chunk_config(config)
         collection_id = await self.sqlite.create_collection(name, config)
         await self.weaviate.ensure_tenant(collection_id)
         return collection_id
@@ -124,8 +130,11 @@ class RagService:
         content: str,
         metadata: dict[str, Any],
         version_token: str | None,
+        chunk_strategy: str | None = None,
+        chunk_params: dict[str, Any] | None = None,
     ) -> str:
         await self.get_collection(collection_id)
+        metadata = self._apply_chunk_override(content, metadata, chunk_strategy, chunk_params)
         payload = {
             "external_id": external_id,
             "content": content,
@@ -134,6 +143,26 @@ class RagService:
         }
         return await self.sqlite.enqueue_job("upsert", collection_id, external_id, payload)
 
+    def _apply_chunk_override(
+        self,
+        content: str,
+        metadata: dict[str, Any],
+        chunk_strategy: str | None,
+        chunk_params: dict[str, Any] | None,
+    ) -> dict[str, Any]:
+        """Record an explicit per-document chunking override on the document metadata,
+        validating it now (fail loud → 400) before any work is queued. The reserved keys
+        persist with the document so the choice survives reindex."""
+        if chunk_strategy is None:
+            return metadata
+        doc_meta = {DOC_STRATEGY_KEY: chunk_strategy, DOC_PARAMS_KEY: chunk_params or {}}
+        # Build the chunker now: raises ValueError on unknown strategy / bad params / "auto".
+        select_chunker({}, doc_meta, content)
+        metadata = {**metadata, DOC_STRATEGY_KEY: chunk_strategy}
+        if chunk_params:
+            metadata[DOC_PARAMS_KEY] = chunk_params
+        return metadata
+
     async def ingest(
         self,
         collection_id: str,
@@ -141,6 +170,8 @@ class RagService:
         content: str,
         metadata: dict[str, Any],
         version_token: str | None = None,
+        chunk_strategy: str | None = None,
+        chunk_params: dict[str, Any] | None = None,
     ) -> int:
         """Synchronous ingest (chunk + embed + index inline), bypassing the queue.
 
@@ -148,6 +179,7 @@ class RagService:
         same pipeline as the async worker (`_process_upsert`), so version-skip applies.
         """
         coll = await self.get_collection(collection_id)
+        metadata = self._apply_chunk_override(content, metadata, chunk_strategy, chunk_params)
         return await self._process_upsert(
             coll,
             {
@@ -277,7 +309,8 @@ class RagService:
     async def _index_document(
         self, coll: Collection, external_id: str, content: str, metadata: dict[str, Any]
     ) -> int:
-        pieces = get_chunker(coll.config).chunk(content, metadata)
+        chunker, strategy = select_chunker(coll.config, metadata, content)
+        pieces = chunker.chunk(content, metadata)
         if not pieces:
             return 0
         vectors = await self.embeddings.embed_passages([p.text for p in pieces])
@@ -288,7 +321,7 @@ class RagService:
                 "text": piece.text,
                 "title": metadata.get("title"),
                 "source_uri": metadata.get("source_uri"),
-                "location": {"chunk": seq, **piece.metadata},
+                "location": {"chunk": seq, "strategy": strategy, **piece.metadata},
                 "classification": metadata.get("classification"),
                 "acl_principals": metadata.get("acl_principals") or [],
                 "metadata": metadata,
