@@ -44,6 +44,18 @@ def test_loads_when_required_present(monkeypatch):
     assert settings.llm_base_url is None
 
 
+def test_weaviate_startup_wait_defaults_and_override(monkeypatch):
+    _seed(monkeypatch)
+    settings = load_settings(_env_file=None)
+    assert settings.weaviate_startup_timeout == 60.0
+    assert settings.weaviate_startup_backoff == 2.0
+    monkeypatch.setenv("WEAVIATE_STARTUP_TIMEOUT", "5")
+    monkeypatch.setenv("WEAVIATE_STARTUP_BACKOFF", "0.5")
+    overridden = load_settings(_env_file=None)
+    assert overridden.weaviate_startup_timeout == 5.0
+    assert overridden.weaviate_startup_backoff == 0.5
+
+
 def test_require_llm_fails_loud_when_unset(monkeypatch):
     _seed(monkeypatch)
     settings = load_settings(_env_file=None)
