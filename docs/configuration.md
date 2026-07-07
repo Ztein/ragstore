@@ -18,6 +18,8 @@ at startup with a clear message. See `.env.example`.
 | `WEAVIATE_HTTP_HOST` / `WEAVIATE_HTTP_PORT` | no | Weaviate HTTP (default `localhost:8080`). |
 | `WEAVIATE_GRPC_HOST` / `WEAVIATE_GRPC_PORT` | no | Weaviate gRPC (default `localhost:50051`). |
 | `WEAVIATE_API_KEY` | no | If your Weaviate requires auth. |
+| `WEAVIATE_STARTUP_TIMEOUT` | no | Seconds to retry the initial Weaviate connect at startup before failing loud (default `60`; `0` = single attempt). |
+| `WEAVIATE_STARTUP_BACKOFF` | no | Seconds between startup connect attempts (default `2`). |
 | `RAGSTORE_HOST` / `RAGSTORE_PORT` | no | Bind address/port (default `0.0.0.0:8810`). |
 
 The embedding and LLM providers are **never named in code** — any OpenAI-compatible endpoint

@@ -9,7 +9,10 @@ Fail loud: connection and schema problems propagate; no silent degradation.
 
 from __future__ import annotations
 
+import asyncio
 import json
+import logging
+import time
 from typing import Any
 
 import weaviate
@@ -24,6 +27,9 @@ from weaviate.classes.config import (
 from weaviate.classes.data import DataObject
 from weaviate.classes.query import Filter, MetadataQuery
 from weaviate.classes.tenants import Tenant
+from weaviate.exceptions import WeaviateBaseError, WeaviateStartUpError
+
+logger = logging.getLogger("ragstore.weaviate")
 
 CHUNK_CLASS = "Chunk"
 
@@ -102,10 +108,52 @@ class WeaviateStore:
             self._kwargs["auth_credentials"] = weaviate.classes.init.Auth.api_key(api_key)
         self._client: weaviate.WeaviateAsyncClient | None = None
 
-    async def connect(self) -> None:
+    async def connect(self, timeout: float = 0.0, backoff: float = 2.0) -> None:
+        """Connect and ensure the schema.
+
+        With ``timeout > 0`` this is a **bounded startup readiness wait**: a
+        not-yet-reachable Weaviate is retried (``backoff`` seconds apart) until
+        ``timeout`` elapses — the gate that lets ragstore survive a cold boot where its
+        Weaviate dependency comes up a few seconds later. It is *not* a fallback: once
+        the timeout is exceeded the underlying Weaviate error propagates and startup
+        fails loudly, exactly as before. ``timeout == 0`` → a single attempt.
+        """
+        deadline = time.monotonic() + timeout
+        attempt = 0
+        while True:
+            attempt += 1
+            try:
+                await self._connect_once()
+                if attempt > 1:
+                    logger.info("Weaviate reachable after %d attempt(s)", attempt)
+                return
+            except (WeaviateBaseError, OSError) as exc:
+                await self._discard_client()
+                if time.monotonic() >= deadline:
+                    raise
+                logger.warning(
+                    "waiting for Weaviate (attempt %d, retrying in %.1fs): %s",
+                    attempt,
+                    backoff,
+                    exc,
+                )
+                await asyncio.sleep(backoff)
+
+    async def _connect_once(self) -> None:
         self._client = weaviate.use_async_with_custom(**self._kwargs)
         await self._client.connect()
+        if not await self._client.is_ready():
+            raise WeaviateStartUpError("Weaviate connected but is not ready")
         await self._ensure_schema()
+
+    async def _discard_client(self) -> None:
+        """Best-effort teardown of a half-open client before the next retry."""
+        if self._client is not None:
+            try:
+                await self._client.close()
+            except Exception:  # noqa: BLE001 — cleanup of an already-broken client
+                pass
+            self._client = None
 
     async def close(self) -> None:
         if self._client is not None:

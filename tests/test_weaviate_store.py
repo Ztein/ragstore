@@ -1,13 +1,20 @@
 """Weaviate store against a real Weaviate, with real embeddings — tenants, inserts,
 hybrid search. No mocks/fakes: vectors come from the real embedding provider."""
 
+import time
 import uuid
 
 import pytest
 import pytest_asyncio
+from weaviate.exceptions import WeaviateBaseError
+
+from ragstore.weaviate_store import WeaviateStore
 
 APPLE = "apple banana fruit salad sweet"
 CARROT = "carrot potato onion vegetable stew"
+
+# Same dev Weaviate the conftest fixtures use.
+_LOCAL = dict(http_host="localhost", http_port=8080, grpc_host="localhost", grpc_port=50051)
 
 
 @pytest_asyncio.fixture
@@ -71,6 +78,39 @@ async def test_keyword_search_matches_text(wstore, seeded, vecs):
         [seeded], vector=vecs["apple"], text="carrot", k=2, mode="keyword"
     )
     assert results[0]["document_external_id"] == "doc-b"
+
+
+# --- Startup readiness wait (#8) ---------------------------------------------
+
+
+async def test_connect_succeeds_within_timeout_when_reachable():
+    """Happy path: with a bounded wait, connect still succeeds immediately when the
+    real Weaviate is up (no needless delay)."""
+    store = WeaviateStore(**_LOCAL)
+    try:
+        await store.connect(timeout=10.0, backoff=0.5)
+    except WeaviateBaseError as exc:
+        pytest.skip(f"Weaviate not reachable at {_LOCAL['http_host']}: {exc}")
+    try:
+        assert await store.client.is_ready()
+    finally:
+        await store.close()
+
+
+async def test_connect_fails_loud_after_startup_timeout(caplog):
+    """Fail-loud gate: pointed at a real closed port, connect retries up to the bounded
+    timeout and then raises the same Weaviate error — no degraded mode, no swallow."""
+    # Ports 1/2: nothing listens (a real unreachable endpoint, not a fake/mock).
+    store = WeaviateStore(http_host="127.0.0.1", http_port=1, grpc_host="127.0.0.1", grpc_port=2)
+    start = time.monotonic()
+    with caplog.at_level("WARNING", logger="ragstore.weaviate"):
+        with pytest.raises(WeaviateBaseError):
+            await store.connect(timeout=1.0, backoff=0.2)
+    elapsed = time.monotonic() - start
+    # It actually waited the bounded window rather than exiting on the first failure.
+    assert elapsed >= 1.0
+    # The slow boot is visible in the logs, not a silent loop.
+    assert any("waiting for weaviate" in r.message.lower() for r in caplog.records)
 
 
 async def test_hybrid_search_returns_scored_chunks(wstore, seeded, vecs):

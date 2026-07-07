@@ -76,7 +76,10 @@ async def build_service_from_env(settings: Settings) -> RagService:
         grpc_secure=settings.weaviate_grpc_secure,
         api_key=settings.weaviate_api_key,
     )
-    await weaviate.connect()
+    await weaviate.connect(
+        timeout=settings.weaviate_startup_timeout,
+        backoff=settings.weaviate_startup_backoff,
+    )
     embeddings = EmbeddingClient.from_settings(settings)
     return RagService(settings, sqlite, weaviate, embeddings)
 

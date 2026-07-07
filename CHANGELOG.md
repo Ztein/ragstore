@@ -6,6 +6,16 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- **Cold-boot dependency race** (#8): ragstore no longer crash-loops when its Weaviate
+  dependency is slow to come up (e.g. after a colima cold boot, where restart-policy
+  starts don't honour compose `depends_on`). The startup connect is now a **bounded
+  readiness wait**: it retries connect + `is_ready()` for `WEAVIATE_STARTUP_TIMEOUT`
+  seconds (default 60; `WEAVIATE_STARTUP_BACKOFF` between attempts, default 2), logging
+  each attempt. After the timeout it still **fails loud** with the same Weaviate error —
+  a gate, not a fallback (no degraded mode). `WEAVIATE_STARTUP_TIMEOUT=0` keeps the old
+  single-attempt behaviour.
+
 ## [0.4.0] - 2026-07-06
 
 ### Added

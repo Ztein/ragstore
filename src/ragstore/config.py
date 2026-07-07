@@ -45,6 +45,12 @@ class Settings(BaseSettings):
     weaviate_grpc_secure: bool = False
     weaviate_api_key: str | None = None
     weaviate_api_key_file: str | None = None
+    # Bounded startup readiness wait: retry the initial Weaviate connect for up to
+    # WEAVIATE_STARTUP_TIMEOUT seconds (WEAVIATE_STARTUP_BACKOFF between attempts) so a
+    # cold boot where Weaviate comes up a few seconds later doesn't crash-loop ragstore.
+    # After the timeout it still fails loud (a gate, not a fallback). 0 = single attempt.
+    weaviate_startup_timeout: float = 60.0
+    weaviate_startup_backoff: float = 2.0
 
     # Embeddings — component-owned, external provider. All required.
     embedding_base_url: str
