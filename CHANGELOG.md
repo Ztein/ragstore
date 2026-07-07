@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-07-07
+
 ### Fixed
 - **Cold-boot dependency race** (#8): ragstore no longer crash-loops when its Weaviate
   dependency is slow to come up (e.g. after a colima cold boot, where restart-policy

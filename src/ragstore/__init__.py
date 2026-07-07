@@ -1,3 +1,3 @@
 """ragstore — standalone, source-agnostic RAG retrieval component."""
 
-__version__ = "0.4.0"
+__version__ = "0.4.1"
