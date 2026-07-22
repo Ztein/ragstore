@@ -1,8 +1,21 @@
 # T01 — Cold-boot race: ragstore exits immediately when Weaviate is slow to come up
 
-**Status:** PROMOTED → tracked as GitHub issue
-[#8](https://github.com/Ztein/ragstore/issues/8) (the source of truth; it carries the
-sharpened design + test strategy). This file is kept only as the original infra drop.
+**Status:** ✅ **DONE — shipped, deployed and verified.** Issue
+[#8](https://github.com/Ztein/ragstore/issues/8) closed, released in **0.4.1**, deployed to
+the Mini and re-registered in ztein-infra. Closes infra ticket I-003.
+
+Verified 2026-07-07 (an earlier revision of this note claimed the Mini still ran 0.4.0 —
+that was stale; corrected here):
+- Live `GET /version` over the tailnet → `0.4.1`; the running container carries the wait
+  loop (`waiting for Weaviate` present in `weaviate_store.py`, `ragstore.__version__` 0.4.1).
+- **Contained bounce on the Mini** (stop only `weaviate`, restart only `ragstore`): the log
+  showed `waiting for Weaviate (attempt 1..4)` instead of a crash-loop, and the service
+  became ready **without a manual restart** once Weaviate returned.
+- **Full colima VM bounce** (recorded in the ztein-infra ragstore record): all containers
+  self-started, ragstore showed the wait loop and was ready without intervention, and
+  doclib's sibling wait (T40) triggered too — the whole doclib → ragstore → weaviate chain
+  survives a cold boot.
+
 **Created:** 2026-07-07 (from infra ticket I-003 in macmini-cloudflare)
 
 ## Background
